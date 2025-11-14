@@ -1,0 +1,25 @@
+{
+  "name": "@gappy/db",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gappy database layer with Prisma",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev",
+    "db:studio": "prisma studio",
+    "lint": "tsc --noEmit",
+    "clean": "rm -rf .turbo node_modules src/generated"
+  },
+  "dependencies": {
+    "@gappy/core": "*",
+    "@prisma/client": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "prisma": "^5.5.0",
+    "typescript": "^5.2.0"
+  }
+}

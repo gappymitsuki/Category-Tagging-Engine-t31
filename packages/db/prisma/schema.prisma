@@ -1,0 +1,233 @@
+// Gappy Database Schema
+// T31 - Category & Tagging Engine v1
+// カテゴリ・タグ付けエンジン v1
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ========================================
+// T29 - SourceVenue (from venue scraping)
+// ========================================
+model SourceVenue {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Source metadata
+  sourcePlatform String // "GOOGLE_MAPS" | "TABELOG" | etc.
+  sourceId       String // original platform ID
+  sourceUrl      String?
+
+  // Basic info
+  name           String
+  nameJa         String?
+  address        String?
+  addressJa      String?
+  lat            Float?
+  lng            Float?
+  phone          String?
+  website        String?
+  priceLevel     Int? // 1-4 scale
+  rating         Float?
+  reviewCount    Int?
+
+  // Rich content
+  description    String? @db.Text
+  descriptionJa  String? @db.Text
+  photos         Json? // string[] of URLs
+  openingHours   Json? // structured hours
+  categories     Json? // string[] platform categories
+
+  // Raw data for debugging
+  rawJson        Json?
+
+  // Relations
+  activityDrafts ActivityDraft[]
+
+  @@unique([sourcePlatform, sourceId])
+  @@index([sourcePlatform])
+  @@index([name])
+}
+
+// ========================================
+// T30 - ActivityDraft (Gappy "Koto" drafts)
+// ========================================
+model ActivityDraft {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Source venue relation
+  sourceVenue   SourceVenue @relation(fields: [sourceVenueId], references: [id])
+  sourceVenueId String
+
+  // Localization
+  primaryLocale   String // "en" | "ja"
+  secondaryLocale String? // optional fallback locale
+
+  // English content (primary for inbound travelers)
+  titleEn              String
+  shortDescriptionEn   String @db.Text
+  longDescriptionEn    String @db.Text
+  howToEnjoyEn         String @db.Text
+  idealDurationMin     Int? // minutes
+  bestTimeOfDayEn      String? // "Morning" | "Afternoon" | "Evening" | "Night"
+  bestSeasonEn         String? // free text from LLM
+  whoItIsForEn         String? // free text personas from LLM
+  importantNotesEn     String? @db.Text
+  tagsEn               String? // comma-separated, pre-structured tags from LLM
+
+  // Japanese content (optional, for local context)
+  titleJa              String?
+  shortDescriptionJa   String? @db.Text
+  longDescriptionJa    String? @db.Text
+  howToEnjoyJa         String? @db.Text
+  bestTimeOfDayJa      String?
+  bestSeasonJa         String?
+  whoItIsForJa         String?
+  importantNotesJa     String? @db.Text
+  tagsJa               String?
+
+  // Legacy/basic classification (may be replaced by ActivityTagging)
+  category     String? // legacy field, now superseded by ActivityTagging
+  qualityScore Int? // 0-100 content quality score from LLM
+
+  // Workflow
+  status String @default("DRAFT") // "DRAFT" | "REVIEW" | "PUBLISHED" | "ARCHIVED"
+
+  // LLM metadata
+  rawJson       Json? // full LLM response for debugging
+  modelName     String? // e.g. "gpt-4"
+  promptVersion String? // prompt version tracker
+
+  // Relations
+  tagging ActivityTagging? // one-to-one with tagging
+
+  @@index([status])
+  @@index([sourceVenueId])
+  @@index([category])
+}
+
+// ========================================
+// T31 - ActivityTagging (structured taxonomy)
+// ========================================
+// カテゴリ・タグ・ペルソナ・価格帯・季節性を管理
+// AI提案と人間の最終決定を両方保存
+model ActivityTagging {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One-to-one relation with ActivityDraft
+  activityDraft   ActivityDraft @relation(fields: [activityDraftId], references: [id], onDelete: Cascade)
+  activityDraftId String        @unique
+
+  // ========================================
+  // AI-suggested values (auto-generated)
+  // AI自動提案値
+  // ========================================
+  suggestedCategory    String? // e.g. "FOOD", "NIGHTLIFE", "CULTURE"
+  suggestedTags        Json? // string[] e.g. ["yakitori", "local-bar", "counter-seats"]
+  suggestedPersonas    Json? // string[] e.g. ["SOLO", "COUPLE"]
+  suggestedPriceBand   String? // "FREE" | "BUDGET" | "STANDARD" | "PREMIUM"
+  suggestedSeasonality Json? // string[] e.g. ["ALL_YEAR"], ["SPRING", "AUTUMN"]
+  suggestedConfidence  Int? // 0-100 overall confidence score
+
+  // ========================================
+  // Editor-approved values (final, used in production)
+  // エディター確定値（本番で使用）
+  // ========================================
+  finalCategory    String? // editor-approved category
+  finalTags        Json? // string[] editor-approved tags
+  finalPersonas    Json? // string[] editor-approved personas
+  finalPriceBand   String? // editor-approved price band
+  finalSeasonality Json? // string[] editor-approved seasonality
+
+  // ========================================
+  // Workflow status
+  // ========================================
+  status String @default("UNREVIEWED") // "UNREVIEWED" | "IN_REVIEW" | "APPROVED"
+
+  // ========================================
+  // LLM metadata for debugging
+  // ========================================
+  rawJson       Json? // full LLM response
+  modelName     String? // e.g. "gpt-4"
+  promptVersion String? // prompt version for tracking
+
+  @@index([status])
+  @@index([suggestedCategory])
+  @@index([finalCategory])
+}
+
+// ========================================
+// T31 - Master Tables (taxonomy reference)
+// マスターテーブル（タクソノミー参照用）
+// ========================================
+
+// Category master: top-level activity categories
+// カテゴリマスター：アクティビティの大分類
+model CategoryMaster {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  key       String @unique // "FOOD", "CAFE", "NIGHTLIFE", etc.
+  labelEn   String // "Food & Dining"
+  labelJa   String? // "グルメ・食事"
+  sortOrder Int    @default(0)
+
+  @@index([sortOrder])
+}
+
+// Persona master: target traveler types
+// ペルソナマスター：旅行者タイプ
+model PersonaMaster {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  key       String @unique // "SOLO", "COUPLE", "FAMILY_WITH_KIDS", etc.
+  labelEn   String // "Solo Traveler"
+  labelJa   String? // "一人旅"
+  sortOrder Int    @default(0)
+
+  @@index([sortOrder])
+}
+
+// Price band master: cost categories
+// 価格帯マスター
+model PriceBandMaster {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  key       String @unique // "FREE", "BUDGET", "STANDARD", "PREMIUM"
+  labelEn   String // "Free"
+  labelJa   String? // "無料"
+  sortOrder Int    @default(0)
+
+  @@index([sortOrder])
+}
+
+// Seasonality master: when activity is best/available
+// 季節性マスター
+model SeasonalityMaster {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  key       String @unique // "ALL_YEAR", "SPRING", "SUMMER", "RAINY_DAY_OK", etc.
+  labelEn   String // "All Year"
+  labelJa   String? // "通年"
+  sortOrder Int    @default(0)
+
+  @@index([sortOrder])
+}
